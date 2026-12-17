@@ -16,7 +16,9 @@
     "a small reminder that", "friendly reminder that", "gentle reminder that", "no matter what",
     "deeply grateful", "meaningful impact", "coming full circle", "solve complex problems",
     "thrilled to share", "heartfelt thank you", "incredible team",
-    "here's the thing", "here’s the thing", "get comfortable being uncomfortable", "open more doors"
+    "here's the thing", "here’s the thing", "get comfortable being uncomfortable", "open more doors",
+    "here's the catch", "here’s the catch", "here's what nobody tells you", "here’s what nobody tells you",
+    "why that matters", "think of it as", "the takeaway"
   ];
   const WEAK = [
     "pivotal", "crucial", "holistic", "seamless", "seamlessly", "robust", "leverage", "leveraging",
@@ -41,7 +43,7 @@
   const ABSTRACT_RE = build(ABSTRACT_NOUNS);
 
   const STARTERS = /^(moreover|furthermore|additionally|in addition|overall|ultimately|in conclusion|in summary|consequently|importantly|notably|therefore|thus)\b/i;
-  const PARTICIPLE_OPENER = /^(?:stepping|building|focusing|navigating|leveraging|embracing|ensuring|combining|looking|working|moving|reflecting|creating|driving|making|turning|recognizing|understanding)\s+\w+/i;
+  const PARTICIPLE_OPENER = /^(?:stepping|building|focusing|navigating|leveraging|embracing|ensuring|combining|working|moving|reflecting|creating|driving|making|turning|recognizing|understanding)\s+(?:a|an|the|on|in|into|onto|to|with|for|our|your|this|these|from|through)\b/i;
   const TRICOLON_RE = /\b[\p{L}-]{3,20},\s+[\p{L}-]{3,20},\s+and\s+[\p{L}-]{3,20}\b/giu;
   const CLAUSE_TRICOLON_RE = /\b[\p{L}-]+(?:\s+[\p{L}-]+){1,4},\s+[\p{L}-]+(?:\s+[\p{L}-]+){1,4},\s+and\s+[\p{L}-]+(?:\s+[\p{L}-]+){1,4}\b/giu;
 
@@ -53,7 +55,9 @@
     /\b(?:isn['’]t|wasn['’]t|aren['’]t|doesn['’]t|don['’]t)\s+(?:just|only|about\s+)?[^.!?\n]{2,60}[.,;—–-]+\s*(?:it(?:'|’)?s|they['’]?re|that['’]?s)\s+/gi,
     /\bwhether you(?:'|’)?re\b[^.!?\n]{2,80}\bor\b/gi,
     /\bstop\s+[\w'-]+ing\b[^.!?\n]{1,50}[.!?\n]\s*start\s+[\w'-]+ing\b/gi,
-    /\bless\s+[\w'-]+\s*[.,—–-]+\s*more\s+[\w'-]+/gi
+    /\bless\s+[\w'-]+\s*[.,—–-]+\s*more\s+[\w'-]+/gi,
+    /\bthe\s+(?:best|top|great|most\s+successful)\s+[\w'-]+[^.!?\n]{2,55}[.!?\n]\s*they\s+/gi,
+    /\bno\s+[\w'-]{2,20}[.!?\n]\s*no\s+[\w'-]{2,20}[.!?\n]\s*just\s+/gi
   ];
   const CONTRACTION = /\b(?:\w+n['’]t|\w+['’](?:re|ve|ll|d|m)|it['’]s|that['’]s|there['’]s|let['’]s)\b/gi;
   const CONCRETE_CUE = /\b(?:v?\d+\.\d+(?:\.\d+)?|\d{4}-\d{2}|\d+ms|\d+kb|\d+mb|https?:\/\/|localhost|\$\d+)\b|\([^)]{4,45}\)/gi;
@@ -107,7 +111,7 @@
     const burstVal = lens.length >= 5 ? clamp((0.6 - cv) / 0.35) : 0;
     const starterHits = sentences.filter((s) => STARTERS.test(s) || PARTICIPLE_OPENER.test(s)).length;
     const starterFrac = starterHits / (sentences.length || 1);
-    const transVal = clamp(starterFrac / 0.22);
+    const transVal = sentences.length >= 4 ? clamp(starterFrac / 0.22) : clamp(starterHits * 0.3);
 
     const tricolonHits = count(TRICOLON_RE, proseOnly) + count(CLAUSE_TRICOLON_RE, proseOnly);
     const patHits = PATTERNS.reduce((n, re) => n + count(re, proseOnly), 0);

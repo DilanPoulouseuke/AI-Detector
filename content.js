@@ -5,10 +5,20 @@
   if (window.__aidLoaded) return;
   window.__aidLoaded = true;
 
-  const THRESHOLD = 52;   // calibrated score (0-100) at or above which a paragraph highlights as AI
+  const THRESHOLD = 50;   // calibrated score (0-100) at or above which a paragraph highlights as AI
   const MIN_WORDS = 20;   // shorter blocks are too small to judge
-  const MIN_NEURAL_WORDS = 55; // neural detector needs enough context unless stylometry already sees signals
+  const MIN_NEURAL_WORDS = 45; // neural detector runs on 45+ word posts or whenever stylometry sees signals >= 25
   const NEAR = 1500;      // only look at blocks within this many px of the viewport
+  const POST_ROOT = [
+    ".update-components-text",
+    ".feed-shared-inline-show-more-text",
+    ".feed-shared-update-v2__description",
+    ".feed-shared-text",
+    "[data-testid='expandable-text-box']",
+    "[data-view-name='feed-commentary']",
+    ".comments-comment-item__main-content",
+    ".comments-comment-entity__content"
+  ].join(",");
   const SKIP_PATH = /^\/(jobs|messaging|learning|premium|help|settings|mynetwork|notifications)(\/|$)/;
   const SKIP = [
     "nav,button,textarea,input,select,script,style,noscript,svg,code,pre",
@@ -55,8 +65,11 @@
     });
     while (walker.nextNode()) {
       const n = walker.currentNode;
-      let b = n.parentElement;
-      while (b && b !== document.body && isInline(b, inlineMemo)) b = b.parentElement;
+      let b = n.parentElement.closest(POST_ROOT);
+      if (!b) {
+        b = n.parentElement;
+        while (b && b !== document.body && isInline(b, inlineMemo)) b = b.parentElement;
+      }
       if (!b) continue;
       let rec = blocks.get(b);
       if (!rec) { rec = { el: b, words: 0, chars: 0, nodes: [] }; blocks.set(b, rec); }
@@ -67,13 +80,12 @@
     return blocks.values();
   }
 
-  function combinedVerdict(stylo, neural) {
+  function combinedVerdict(stylo, neural, words) {
     if (stylo == null) return false;
     if (neural == null) return stylo >= THRESHOLD;
-    // Never let an out-of-distribution RoBERTa spike flag a post when stylometry sees < 15 AI signal.
-    if (stylo < 15) return false;
-    if (stylo <= 20 && neural < 85) return false;
-    return Math.round(0.55 * neural + 0.45 * stylo) >= THRESHOLD;
+    // Guard short zero-stylometry posts and require high neural confidence (>= 90%) when stylometry is < 8.
+    if (stylo < 8 && (words < 60 || neural < 90)) return false;
+    return Math.round(0.65 * neural + 0.35 * stylo) >= THRESHOLD;
   }
 
   async function drainNeuralQueue() {
@@ -131,11 +143,8 @@
       return cs.whiteSpace === "nowrap" || cs.textOverflow === "ellipsis" || clamp === "1";
     };
     if (checkClip(rec.el) || rec.nodes.some((n) => checkClip(n.parentElement))) return true;
-    // Pipe/bullet-separated profile bios or non-prose checklist/resource cards (many short lines, < 2 prose sentences)
+    // Pipe/bullet-separated profile bios with no real multi-word sentences
     if ((text.match(/[|•·]/g) || []).length >= 2 && text.split(/[.!?]+/).filter((s) => s.trim().split(/\s+/).length >= 6).length === 0) return true;
-    const lines = text.split(/\n+/).map((l) => l.trim()).filter(Boolean);
-    const proseSentences = text.split(/(?<=[.!?])\s+/).filter((s) => s.trim().split(/\s+/).length >= 7).length;
-    if (lines.length >= 6 && proseSentences < 2) return true;
     return false;
   }
 
@@ -157,6 +166,15 @@
     }
     const r = AID_analyzeText(text, { minWords: MIN_WORDS });
     const stylo = r.score;
+    // Skip non-prose checklist/resource cards (6+ short lines, < 2 prose sentences) ONLY when stylometry sees no AI signals.
+    if (stylo != null && stylo < 10) {
+      const lines = text.split(/\n+/).map((l) => l.trim()).filter(Boolean);
+      const proseSentences = text.split(/(?<=[.!?])\s+/).filter((s) => s.trim().split(/\s+/).length >= 7).length;
+      if (lines.length >= 6 && proseSentences < 2) {
+        cache.set(rec.el, { key, sig: null, words: rec.words, stylo, neural: null, ai: false });
+        return false;
+      }
+    }
     const sig = text.length + ":" + text.slice(0, 32) + ":" + text.slice(-32);
     const neural = neuralCache.has(sig) ? neuralCache.get(sig) : null;
     const ai = combinedVerdict(stylo, neural, rec.words);
