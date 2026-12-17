@@ -1,4 +1,4 @@
-// Heuristic AI-text analyzer. Pure function, no DOM or extension APIs, so it can be unit tested in Node.
+// Heuristic + linguistic stylometry AI-text analyzer. Pure JS, no DOM or extension APIs.
 (function (root) {
   const STRONG = [
     "delve", "delves", "delving", "tapestry", "testament to", "a testament", "in today's fast-paced",
@@ -15,7 +15,8 @@
     "the future belongs to", "actionable insights", "key takeaways", "let that sink in", "read that again",
     "a small reminder that", "friendly reminder that", "gentle reminder that", "no matter what",
     "deeply grateful", "meaningful impact", "coming full circle", "solve complex problems",
-    "thrilled to share", "heartfelt thank you", "incredible team"
+    "thrilled to share", "heartfelt thank you", "incredible team",
+    "here's the thing", "here’s the thing", "get comfortable being uncomfortable", "open more doors"
   ];
   const WEAK = [
     "pivotal", "crucial", "holistic", "seamless", "seamlessly", "robust", "leverage", "leveraging",
@@ -24,17 +25,30 @@
     "ultimately", "navigate", "streamline", "empower", "transformative", "cutting-edge", "enhance",
     "mindset", "framework", "playbook", "blueprint", "ecosystem", "intentional", "resonates",
     "groundbreaking", "synergy", "unprecedented", "cornerstone", "unleash", "redefine",
-    "excited to share", "key features", "components used", "working principle",
     "next chapter", "welcoming", "collaborate", "memorable", "transparent"
   ];
+  const ABSTRACT_NOUNS = [
+    "impact", "growth", "effort", "clarity", "alignment", "execution", "perspective", "resilience",
+    "authenticity", "excellence", "innovation", "transformation", "strategy", "potential", "synergy",
+    "opportunity", "recognition", "milestone", "consistency", "disappointment", "purpose", "vision",
+    "leadership", "value", "success", "culture", "productivity", "capability", "efficiency"
+  ];
+
   const esc = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
   const build = (list) => new RegExp("(?<![\\p{L}])(?:" + list.map(esc).join("|") + ")(?![\\p{L}])", "giu");
   const STRONG_RE = build(STRONG);
   const WEAK_RE = build(WEAK);
+  const ABSTRACT_RE = build(ABSTRACT_NOUNS);
+
   const STARTERS = /^(moreover|furthermore|additionally|in addition|overall|ultimately|in conclusion|in summary|consequently|importantly|notably|therefore|thus)\b/i;
+  const PARTICIPLE_OPENER = /^(?:stepping|building|focusing|navigating|leveraging|embracing|ensuring|combining|looking|working|moving|reflecting|creating|driving|making|turning|recognizing|understanding)\s+\w+/i;
+  const TRICOLON_RE = /\b[\p{L}-]{3,20},\s+[\p{L}-]{3,20},\s+and\s+[\p{L}-]{3,20}\b/giu;
+  const CLAUSE_TRICOLON_RE = /\b[\p{L}-]+(?:\s+[\p{L}-]+){1,4},\s+[\p{L}-]+(?:\s+[\p{L}-]+){1,4},\s+and\s+[\p{L}-]+(?:\s+[\p{L}-]+){1,4}\b/giu;
+
   const PATTERNS = [
     /\bnot only\b[^.!?\n]{3,80}\bbut also\b/gi,
     /\bnot every\b[^.!?\n]{3,80}\bbut every\b/gi,
+    /\bthat(?:'|’)?s where\b[^.!?\n]{2,50}\bcomes in\b/gi,
     /\b(?:it(?:'|’)?s|this\s+is|that(?:'|’)?s)\s+not\s+(?:just|only|merely|about\s+)?[^.!?\n]{2,60}[.,;—–-]+\s*(?:it(?:'|’)?s|this\s+is|that(?:'|’)?s)\s+(?:about\s+)?/gi,
     /\b(?:isn['’]t|wasn['’]t|aren['’]t|doesn['’]t|don['’]t)\s+(?:just|only|about\s+)?[^.!?\n]{2,60}[.,;—–-]+\s*(?:it(?:'|’)?s|they['’]?re|that['’]?s)\s+/gi,
     /\bwhether you(?:'|’)?re\b[^.!?\n]{2,80}\bor\b/gi,
@@ -42,6 +56,10 @@
     /\bless\s+[\w'-]+\s*[.,—–-]+\s*more\s+[\w'-]+/gi
   ];
   const CONTRACTION = /\b(?:\w+n['’]t|\w+['’](?:re|ve|ll|d|m)|it['’]s|that['’]s|there['’]s|let['’]s)\b/gi;
+  const CONCRETE_CUE = /\b(?:v?\d+\.\d+(?:\.\d+)?|\d{4}-\d{2}|\d+ms|\d+kb|\d+mb|https?:\/\/|localhost|\$\d+)\b|\([^)]{4,45}\)/gi;
+  const CASUAL_CUE = /\b(?:tbh|imo|imho|fwiw|idk|ngl|lmao|lol|haha|ugh|btw|aka|kinda|sorta|gonna|wanna|gotta|ops|devs|repo|congrats|super annoying|turns out|anyway|is my advice)\b/gi;
+  // Human quirks LLMs rarely emit: consecutive word repetition ("strong, strong"), slash-chained terms ("a/b/c"), subjectless fragments, "owns it's ..."
+  const HUMAN_QUIRK = /\b([a-z]{3,})\s*,\s*\1\b|\b[a-z]{3,}\/[a-z]{3,}\/[a-z]{3,}\b|(?:^|[.!?]\s+)(?:also goes to show|makes a\b|no surety\b|turns out\b|looks like\b|pretty sure\b)|\b(?:owns|with|of|in|to|for|from)\s+it['’]s\s+(?!(?:a|an|the|not|been|just|very|really|only|all|more|clear|hard|easy|worth|important|time|never)\b)[a-z]{3,}/gi;
 
   const clamp = (x) => Math.max(0, Math.min(1, x));
   const count = (re, s) => (s.match(re) || []).length;
@@ -61,13 +79,14 @@
   function analyze(text, opts) {
     opts = opts || {};
     const rawText = text || "";
+    const proseOnly = rawText.replace(/(?:^|\s)#[A-Za-z0-9_]+/g, " ");
     text = rawText.replace(/\s+/g, " ").trim();
-    const words = text.match(/[\p{L}\p{N}'’-]+/gu) || [];
+    const words = proseOnly.match(/[\p{L}\p{N}'’-]+/gu) || [];
     const wc = words.length;
     const minWords = opts.minWords || 40;
     if (wc < minWords) return { score: null, words: wc, signals: [], note: "Too short to judge (need ~" + minWords + "+ words)." };
 
-    const sentences = splitSentences(rawText);
+    const sentences = splitSentences(proseOnly);
     const lens = sentences.map((s) => s.split(/\s+/).length);
     const mean = lens.reduce((a, b) => a + b, 0) / (lens.length || 1);
     const sd = Math.sqrt(lens.reduce((a, b) => a + (b - mean) ** 2, 0) / (lens.length || 1));
@@ -76,39 +95,66 @@
     // Floor word count at 60 for density denominators so a single stray word in a short post doesn't spike.
     const safeWc = Math.max(wc, 60);
     const per100 = (n) => (n / safeWc) * 100;
-    const strongHits = text.match(STRONG_RE) || [];
-    const weakHits = text.match(WEAK_RE) || [];
-    const phraseVal = clamp(per100(strongHits.length) / 1.2 + per100(weakHits.length) / 4);
-    const burstVal = lens.length >= 5 ? clamp((0.6 - cv) / 0.35) : 0;
-    const starterFrac = sentences.filter((s) => STARTERS.test(s)).length / (sentences.length || 1);
-    const transVal = clamp(starterFrac / 0.2);
-    const patHits = PATTERNS.reduce((n, re) => n + count(re, rawText), 0);
-    const patVal = clamp(per100(patHits) / 0.6);
-    const emVal = clamp(per100(count(/—/g, text)) / 0.8);
-    const conRate = (count(CONTRACTION, text) / wc) * 100;
-    const conVal = wc >= 100 ? clamp((0.8 - conRate) / 0.8) : 0;
 
-    // Social-feed style: bullet/emoji lines, listicles, engagement-bait hooks (LinkedIn / X posts)
+    // 1. Lexicon & abstract-vs-concrete balance
+    const strongHits = proseOnly.match(STRONG_RE) || [];
+    const weakHits = proseOnly.match(WEAK_RE) || [];
+    const abstractHits = proseOnly.match(ABSTRACT_RE) || [];
+    const phraseVal = clamp(per100(strongHits.length) / 1.2 + per100(weakHits.length) / 4);
+    const abstractVal = clamp((per100(abstractHits.length) - 1.5) / 5);
+
+    // 2. Syntactic & structural stylometry (independent of emojis/line breaks)
+    const burstVal = lens.length >= 5 ? clamp((0.6 - cv) / 0.35) : 0;
+    const starterHits = sentences.filter((s) => STARTERS.test(s) || PARTICIPLE_OPENER.test(s)).length;
+    const starterFrac = starterHits / (sentences.length || 1);
+    const transVal = clamp(starterFrac / 0.22);
+
+    const tricolonHits = count(TRICOLON_RE, proseOnly) + count(CLAUSE_TRICOLON_RE, proseOnly);
+    const patHits = PATTERNS.reduce((n, re) => n + count(re, proseOnly), 0);
+    const syntaxVal = clamp(per100(patHits) / 0.6 + per100(tricolonHits) / 1.4);
+
+    // 3. Lexical smoothness (Root TTR in mid-band + low casual/concrete grounding)
+    const lowerWords = words.map((w) => w.toLowerCase());
+    const uniq = new Set(lowerWords).size;
+    const rttr = uniq / Math.sqrt(wc);
+    const smoothVocabVal = wc >= 55 ? clamp((rttr - 6.8) / 2.2) : 0;
+
+    const emCount = count(/—/g, text);
+    const emVal = emCount >= 2 ? clamp(per100(emCount) / 1.0) : emCount * 0.25;
+    const conRate = (count(CONTRACTION, proseOnly) / wc) * 100;
+    const conVal = wc >= 90 ? clamp((0.9 - conRate) / 0.9) : 0;
+
+    // 4. Mild format & engagement-closer hint (kept small so formatting alone never flags a human post)
     const lines = rawText.split(/\n+/).map((l) => l.trim()).filter(Boolean);
     const bulletLead = lines.filter((l) => /^(?:✅|👉|🚀|💡|🔥|✨|➡️|→|📌|⚡|🎯|🔹|▪️|▸|•|1️⃣|2️⃣|3️⃣|\d+[.)\/]\s)/u.test(l)).length;
     const emojiTail = lines.filter((l) => /(?:✨|🚀|💡|🔥|✅|🎯|💪|🙌|👏|👇|💔)\s*$/u.test(l)).length;
-    const hooks = count(/(?:^|\n)\s*(?:here(?:'|’)?s (?:the thing|why|what|how|the truth)|here are \d+|\d+\s+(?:lessons|habits|ways|things|mistakes|shifts|tips|steps)\b|what separates|let that sink in|agree\?|do you agree\?|thoughts\?|what do you think\?|what['’]s (?:one|the biggest|your)\b|which (?:one|lesson)\b|the truth is|stop scrolling|read that again|unpopular opinion|hot take|save this|drop a\s)/gi, rawText);
-    const avgLineWords = wc / (lines.length || 1);
-    const broetryCadence = lines.length >= 5 && avgLineWords >= 4 && avgLineWords <= 15 ? 0.3 : 0;
-    const tagCluster = /(?:^|\n)\s*(?:#[A-Za-z0-9_]+\s*){3,}$/.test(rawText) ? 0.35 : 0;
-    const socialVal = clamp(bulletLead / 3 + emojiTail / 3 + hooks / 2 + broetryCadence + tagCluster);
+    const fakeBold = count(/[\u{1D400}-\u{1D7FF}]{3,}/gu, rawText);
+    const hooks = count(/(?:^|\n)\s*(?:here(?:'|’)?s (?:the thing|why|what|how|the truth)|here are \d+|\d+\s+(?:lessons|habits|ways|things|mistakes|shifts|tips|steps)\b|what separates|let that sink in|agree\?|do you agree\?|thoughts\?|what do you think\?|what['’]s (?:one|the biggest|your)\b|which (?:one|lesson)\b|would love to hear (?:it|your thoughts) in the comments|the truth is|stop scrolling|read that again|unpopular opinion|hot take|save this|repost this|follow\s+.{1,30}\s+for more|drop a\s)/gi, rawText);
+    const tagCluster = /(?:^|\n)\s*(?:#[A-Za-z0-9_]+\s*){3,}$/.test(rawText) ? 0.3 : 0;
+    const formatVal = clamp(bulletLead / 4 + emojiTail / 4 + hooks / 2 + fakeBold / 3 + tagCluster);
+
+    // Human grounding offset: concrete details, named people/places/tools, casual speech, and human typos/fragments reduce false positives.
+    const concreteHits = count(CONCRETE_CUE, rawText);
+    const properNouns = count(/(?<=[a-z,]\s)[A-Z][a-z]{2,}(?:\s+[A-Z][a-z]{2,})*/g, proseOnly);
+    const casualHits = count(CASUAL_CUE, rawText);
+    const quirkHits = count(HUMAN_QUIRK, rawText);
+    const highContractions = conRate >= 3.0 ? clamp((conRate - 2.5) / 4) : 0;
+    const humanOffset = clamp(concreteHits * 0.06 + properNouns * 0.03 + casualHits * 0.09 + quirkHits * 0.14 + highContractions * 0.15) * 0.24;
 
     const parts = [
-      ["Stock AI phrases", phraseVal, 0.3, strongHits.length + weakHits.length + " hit(s): " + [...new Set([...strongHits, ...weakHits].map((s) => s.toLowerCase()))].slice(0, 6).join(", ")],
-      ["Uniform sentence length", burstVal, 0.2, "variation " + cv.toFixed(2) + " (humans are usually > 0.5)"],
-      ["Formal transitions", transVal, 0.12, Math.round(starterFrac * 100) + "% of sentences open with one"],
-      ["Contrast patterns", patVal, 0.1, patHits + " “not only… but also” / contrast construction(s)"],
-      ["Em dashes", emVal, 0.08, per100(count(/—/g, text)).toFixed(1) + " per 100 words"],
-      ["No contractions", conVal, 0.08, conRate.toFixed(1) + " per 100 words"],
-      ["Social-post template", socialVal, 0.12, bulletLead + " list/emoji line(s), " + hooks + " hook line(s)"]
+      ["Stock AI phrasing", phraseVal, 0.25, strongHits.length + weakHits.length + " hit(s): " + [...new Set([...strongHits, ...weakHits].map((s) => s.toLowerCase()))].slice(0, 6).join(", ")],
+      ["Contrast & tricolon syntax", syntaxVal, 0.16, patHits + " contrast(s), " + tricolonHits + " 3-part list(s)"],
+      ["Uniform sentence length", burstVal, 0.16, "variation " + cv.toFixed(2) + " (humans are usually > 0.5)"],
+      ["Abstract noun density", abstractVal, 0.11, abstractHits.length + " abstract buzz-noun(s)"],
+      ["Formal / participle openers", transVal, 0.10, Math.round(starterFrac * 100) + "% of sentences"],
+      ["Smooth lexical band", smoothVocabVal, 0.06, "RTTR " + rttr.toFixed(2)],
+      ["Em dashes", emVal, 0.06, per100(emCount).toFixed(1) + " per 100 words"],
+      ["Low contractions", conVal, 0.04, conRate.toFixed(1) + " per 100 words"],
+      ["Social-post template", formatVal, 0.06, bulletLead + " bullet(s), " + hooks + " hook(s)"]
     ];
-    const raw = parts.reduce((a, p) => a + p[1] * p[2], 0);
-    const score = Math.round(100 * clamp(raw * 1.6));
+
+    const raw = Math.max(0, parts.reduce((a, p) => a + p[1] * p[2], 0) - humanOffset);
+    const score = Math.round(100 * clamp(raw * 1.7));
     return {
       score,
       words: wc,

@@ -1,13 +1,13 @@
 {
   "manifest_version": 3,
-  "name": "AI Detector",
-  "version": "1.2.0",
-  "description": "Click once to highlight AI-generated posts in orange automatically as you scroll. Runs locally in your browser.",
+  "name": "AI Highlighter for LinkedIn",
+  "version": "2.0.0",
+  "description": "Click once to highlight AI-written posts in orange as you scroll using local stylometry and a local neural AI detector.",
   "permissions": [
     "activeTab",
     "scripting",
-    "contextMenus",
-    "storage"
+    "storage",
+    "offscreen"
   ],
   "host_permissions": [
     "<all_urls>"
@@ -15,18 +15,39 @@
   "background": {
     "service_worker": "background.js"
   },
+  "content_scripts": [
+    {
+      "matches": [
+        "https://www.linkedin.com/*"
+      ],
+      "js": [
+        "text-analyzer.js",
+        "content.js"
+      ],
+      "run_at": "document_idle"
+    }
+  ],
   "action": {
-    "default_title": "AI Detector: Click to turn ON live orange highlighting",
+    "default_title": "AI Highlighter — Click to toggle",
     "default_icon": {
       "16": "icons/icon16.png",
       "48": "icons/icon48.png",
       "128": "icons/icon128.png"
     }
   },
-  "options_ui": {
-    "page": "popup.html",
-    "open_in_tab": false
+  "content_security_policy": {
+    "extension_pages": "script-src 'self' 'wasm-unsafe-eval'; object-src 'self'"
   },
+  "web_accessible_resources": [
+    {
+      "resources": [
+        "vendor/transformers/*"
+      ],
+      "matches": [
+        "<all_urls>"
+      ]
+    }
+  ],
   "icons": {
     "16": "icons/icon16.png",
     "48": "icons/icon48.png",
